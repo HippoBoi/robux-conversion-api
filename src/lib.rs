@@ -1,4 +1,5 @@
 mod rates;
+mod security;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -69,11 +70,11 @@ fn bad_request(message: &str) -> Result<Response> {
 
 #[event(scheduled)]
 pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
-   if let Err(e) = sync_fiat_rates(&env).await {
+    if let Err(e) = sync_fiat_rates(&env).await {
         console_error!("cron error: {:?}", e);
-   } else {
+    } else {
         console_log!("cron success");
-   }
+    }
 }
 
 fn rate_payload() -> RateResponse {
@@ -86,6 +87,22 @@ fn rate_payload() -> RateResponse {
 
 #[event(fetch)]
 pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Response> {
+    let response = match handle_request(req, env).await {
+        Ok(response) => response,
+        Err(_) => {
+            console_error!("request handling failed");
+            security::error_response(500, "internal_server_error", "An internal error occurred.")?
+        }
+    };
+
+    security::with_response_headers(response)
+}
+
+async fn handle_request(req: Request, env: Env) -> Result<Response> {
+    if let Some(response) = security::check_request(&req, &env)? {
+        return Ok(response);
+    }
+
     Router::new()
         .get_async("/v1/rates", |_req, ctx| async move {
             let rates_data = get_cached_rates(&ctx.env).await?;
@@ -110,14 +127,23 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
             let url = req.url()?;
             let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
 
-            let from = query.get("from").map(|s| s.to_uppercase()).unwrap_or_default();
-            let to = query.get("to").map(|s| s.to_uppercase()).unwrap_or_default();
+            let from = query
+                .get("from")
+                .map(|s| s.to_uppercase())
+                .unwrap_or_default();
+            let to = query
+                .get("to")
+                .map(|s| s.to_uppercase())
+                .unwrap_or_default();
             let amount: f64 = match query.get("amount").and_then(|v| v.parse().ok()) {
                 Some(val) if val > 0.0 => val,
                 _ => return bad_request("The 'amount' parameter must be a number greater than 0."),
             };
 
-            let platform = query.get("platform").map(|s| s.to_lowercase()).unwrap_or_else(|| "web".into());
+            let platform = query
+                .get("platform")
+                .map(|s| s.to_lowercase())
+                .unwrap_or_else(|| "web".into());
             let is_premium = query.get("premium").map(|s| s == "true").unwrap_or(false);
 
             let base_rbx_price_usd = match platform.as_str() {
@@ -167,7 +193,9 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
                 }));
             }
 
-            bad_request("Unsupported conversion pair. Use the format ?from=CLP&to=RBX or ?from=RBX&to=USD")
+            bad_request(
+                "Unsupported conversion pair. Use the format ?from=CLP&to=RBX or ?from=RBX&to=USD",
+            )
         })
         .get_async("/v1/packages", |req, ctx| async move {
             let url = req.url()?;
@@ -175,10 +203,17 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
 
             let mut remaining: u64 = match query.get("target_robux").and_then(|v| v.parse().ok()) {
                 Some(val) if val > 0 && val <= 1_000_000 => val,
-                _ => return bad_request("The 'target_robux' parameter must be between 1 and 1,000,000."),
+                _ => {
+                    return bad_request(
+                        "The 'target_robux' parameter must be between 1 and 1,000,000.",
+                    )
+                }
             };
 
-            let currency = query.get("currency").map(|s| s.to_uppercase()).unwrap_or_else(|| "USD".into());
+            let currency = query
+                .get("currency")
+                .map(|s| s.to_uppercase())
+                .unwrap_or_else(|| "USD".into());
             if !SUPPORTED_CURRENCIES.contains(&currency.as_str()) {
                 return bad_request("Unsupported currency.");
             }
@@ -221,7 +256,11 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
 
             if remaining > 0 {
                 let (min_rbx, min_price) = catalog[5];
-                let effective_min = if is_premium { (min_rbx as f64 * 1.10).round() as u64 } else { min_rbx };
+                let effective_min = if is_premium {
+                    (min_rbx as f64 * 1.10).round() as u64
+                } else {
+                    min_rbx
+                };
                 total_robux += effective_min;
                 total_usd += min_price;
                 selected_packages.push(serde_json::json!({
@@ -249,12 +288,18 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
                 _ => return bad_request("The 'robux' parameter must be greater than 0."),
             };
 
-            let currency = query.get("currency").map(|s| s.to_uppercase()).unwrap_or_else(|| "USD".into());
+            let currency = query
+                .get("currency")
+                .map(|s| s.to_uppercase())
+                .unwrap_or_else(|| "USD".into());
             if !SUPPORTED_CURRENCIES.contains(&currency.as_str()) {
                 return bad_request("Unsupported currency.");
             }
 
-            let apply_marketplace_tax = query.get("deduct_marketplace_fee").map(|s| s == "true").unwrap_or(true);
+            let apply_marketplace_tax = query
+                .get("deduct_marketplace_fee")
+                .map(|s| s == "true")
+                .unwrap_or(true);
 
             let marketplace_fee_rbx = if apply_marketplace_tax {
                 (gross_robux as f64 * MARKETPLACE_FEE).round() as u64

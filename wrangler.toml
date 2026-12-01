@@ -2,6 +2,9 @@ name = "robux-conversion-api"
 main = "build/index.js"
 compatibility_date = "2025-01-01"
 
+[vars]
+ENVIRONMENT = "production"
+
 [build]
 command = "cargo install -q \"worker-build@^0.8\" && worker-build --release"
 
