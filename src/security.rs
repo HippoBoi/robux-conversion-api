@@ -81,18 +81,6 @@ pub fn check_request(req: &Request, env: &Env) -> Result<Option<Response>> {
         return error_response(403, "forbidden", "Access denied.").map(Some);
     }
 
-    if matches!(req.path().as_str(), "/v1/packages" | "/v1/devex") {
-        let subscription = req.headers().get("X-RapidAPI-Subscription")?;
-        if !matches!(subscription.as_deref(), Some("PRO" | "ULTRA" | "MEGA")) {
-            return error_response(
-                403,
-                "subscription_required",
-                "This endpoint requires a PRO, ULTRA or MEGA subscription.",
-            )
-            .map(Some);
-        }
-    }
-
     Ok(None)
 }
 
