@@ -1,3 +1,4 @@
+use serde::Serialize;
 use subtle::ConstantTimeEq;
 use worker::*;
 
@@ -6,11 +7,38 @@ const ALLOWED_HEADERS: &str = "Accept, Content-Type, X-RapidAPI-Key, X-RapidAPI-
 
 const PUBLIC_PATHS: [&str; 1] = ["/health"];
 
-pub fn error_response(status: u16, error: &str, message: &str) -> Result<Response> {
-    Ok(Response::from_json(&serde_json::json!({
-        "error": error,
-        "message": message
-    }))?
+#[derive(Serialize)]
+struct ErrorEnvelope<'a> {
+    ok: bool,
+    error: ErrorDetail<'a>,
+}
+
+#[derive(Serialize)]
+struct ErrorDetail<'a> {
+    code: &'a str,
+    message: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    param: Option<&'a str>,
+}
+
+pub fn error_response(status: u16, code: &str, message: &str) -> Result<Response> {
+    error_response_with_param(status, code, message, None)
+}
+
+pub fn error_response_with_param(
+    status: u16,
+    code: &str,
+    message: &str,
+    param: Option<&str>,
+) -> Result<Response> {
+    Ok(Response::from_json(&ErrorEnvelope {
+        ok: false,
+        error: ErrorDetail {
+            code,
+            message,
+            param,
+        },
+    })?
     .with_status(status))
 }
 
