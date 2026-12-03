@@ -4,6 +4,8 @@ use worker::*;
 const ALLOWED_METHODS: &str = "GET, OPTIONS";
 const ALLOWED_HEADERS: &str = "Accept, Content-Type, X-RapidAPI-Key, X-RapidAPI-Host";
 
+const PUBLIC_PATHS: [&str; 1] = ["/health"];
+
 pub fn error_response(status: u16, error: &str, message: &str) -> Result<Response> {
     Ok(Response::from_json(&serde_json::json!({
         "error": error,
@@ -52,6 +54,10 @@ pub fn check_request(req: &Request, env: &Env) -> Result<Option<Response>> {
         Method::Options => return preflight(req).map(Some),
         Method::Get => {}
         _ => return method_not_allowed().map(Some),
+    }
+
+    if PUBLIC_PATHS.contains(&req.path().as_str()) {
+        return Ok(None);
     }
 
     let secret = match env.secret("RAPIDAPI_PROXY_SECRET") {
